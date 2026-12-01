@@ -1,0 +1,56 @@
+name: macOS SDK
+on:
+    workflow_dispatch:
+    pull_request:
+        paths: ['engine/**', '.github/workflows/sdk-macos.yml']
+    push:
+        tags: ['sdk-v*']
+
+permissions:
+    contents: read
+
+jobs:
+    build-and-verify:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - runner: macos-15
+                      arch: arm64
+                    - runner: macos-15-intel
+                      arch: x86_64
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: '3.12'
+            - run: rustup toolchain install 1.96.0 --profile minimal
+            - run: rustup override set 1.96.0
+            - env:
+                  SDK_ARCH: ${{ matrix.arch }}
+              run: |
+                  test "$(uname -m)" = "$SDK_ARCH"
+                  python -m pip install 'maturin>=1.8,<2'
+                  PYTHON=python engine/build-native-sdk.sh
+                  python -m pip install engine/dist/Darwin-"$SDK_ARCH"/*.whl
+                  sdk_dir=$(mktemp -d)
+                  tar -xzf engine/dist/Darwin-"$SDK_ARCH"/special-gomoku-c-sdk-*.tar.gz -C "$sdk_dir"
+                  PYTHON=python GOMOKU_USE_INSTALLED_WHEEL=1 GOMOKU_C_SDK_DIR="$sdk_dir" engine/tests/validate-sdk.sh
+                  portable=$(mktemp -d)
+                  tar -xzf engine/dist/Darwin-"$SDK_ARCH"/special-gomoku-portable-sdk.tar.gz -C "$portable"
+                  cargo check --locked --manifest-path "$portable/engine/Cargo.toml"
+                  node --input-type=module -e 'import {readFileSync} from "node:fs"; const p=process.argv[1]; const api=await import(p+"/pkg/special_gomoku_engine.js"); await api.default({module_or_path:readFileSync(p+"/pkg/special_gomoku_engine_bg.wasm")}); if(api.rules_version()!==8) process.exit(1);' "$portable"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: special-gomoku-sdk-macos-${{ matrix.arch }}
+                  path: |
+                      engine/dist/Darwin-${{ matrix.arch }}/*.whl
+                      engine/dist/Darwin-${{ matrix.arch }}/*.tar.gz
+                      engine/dist/Darwin-${{ matrix.arch }}/SHA256SUMS
+                  if-no-files-found: error

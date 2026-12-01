@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import init, { Simulation, Simulations, legal_moves } from '../pkg/special_gomoku_engine.js';
+
+const bytes = readFileSync(new URL('../pkg/special_gomoku_engine_bg.wasm', import.meta.url));
+await init({ module_or_path: bytes });
+const original = new Simulation(JSON.stringify({ decks: [{ plain: 24 }, { plain: 24 }] }), 42);
+assert.equal(original.board_words().length, 617);
+const position = original.observation();
+const moves = legal_moves(position);
+assert.equal(moves.length, 3 * 121 * 5);
+const a = moves.slice(0, 5);
+const b = moves.slice(5, 10);
+const branch = original.duplicate();
+assert.equal(branch.step(a), 0);
+assert.equal(JSON.parse(original.observation()).moveCount, 0);
+assert.equal(JSON.parse(branch.observation()).moveCount, 1);
+const result = JSON.parse(original.browser_play(JSON.stringify({ slot: 0, x: 5, y: 5 }), false));
+assert.deepEqual(result.steps[0].lastMove, [5, 5]);
+const batch = new Simulations();
+batch.push(branch);
+batch.push(branch);
+assert.deepEqual([...batch.step(Int16Array.from([...a, ...b]))], [-1, 0]);
+assert.equal(batch.observations().length, 1234);
+assert.equal(branch.rollouts(Uint32Array.from([1, 2, 3]), 48).length, 3);
+batch.free();
+branch.free();
+original.free();
